@@ -1,0 +1,5 @@
+# build output
+/dove
+# local files, not part of the project
+*.bak*
+/dove.conf.max

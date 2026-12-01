@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="origin">
+<meta name="robots" content="noindex, nofollow">
+<title>Dove</title>
+<link rel="stylesheet" href="leaflet.css">
+<script src="leaflet.js"></script>
+<style>
+  html, body { margin: 0; height: 100%; font: 15px system-ui, sans-serif; }
+  #map { position: absolute; inset: 0; }
+  /* as wide as its content, centred at the bottom */
+  #info { position: absolute; z-index: 1000; left: 50%; transform: translateX(-50%); bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+          width: max-content; max-width: calc(100% - 24px); box-sizing: border-box; background: #fff; border-radius: 10px;
+          padding: 4px 14px; box-shadow: 0 2px 10px rgba(0,0,0,.25); font-size: 16px; line-height: 1.35; }
+  .row { padding: 7px 0; cursor: pointer; }
+  .row + .row { border-top: 1px solid #eee; }
+  .row b { font-size: 17px; }
+  .dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 6px; border: 2px solid #fff;
+         box-shadow: 0 0 0 1px rgba(0,0,0,.3); vertical-align: -1px; }
+  .sub { color: #333; font-size: 15px; margin-top: 2px; }
+  .old { color: #b45309; }
+  /* layer switcher: a text label instead of Leaflet's icon image (not embedded) */
+  .leaflet-control-layers-toggle, .leaflet-touch .leaflet-control-layers-toggle {
+    background-image: none !important; width: auto !important; height: auto !important;
+    padding: 8px 12px; color: #222; font: 600 14px system-ui, sans-serif; text-decoration: none; }
+  .leaflet-control-layers-toggle::before { content: "🗺️ " attr(data-label); }
+  .leaflet-control-layers-expanded { font-size: 15px; padding: 8px 12px; }
+  .name { background: #fff; border: 0; border-radius: 6px; font-weight: 600; padding: 1px 6px; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+  .name::before { display: none; }
+  .aprs-ico { background: none; border: 0; }
+  .range { display: flex; background: #fff; }
+  .range a, .leaflet-touch .range a { width: auto; height: auto; line-height: 1; padding: 8px 10px; font: 600 14px system-ui, sans-serif;
+    color: #222; border-bottom: 0; border-right: 1px solid #ccc; }
+  .range a:last-child { border-right: 0; }
+  .range a.on { background: #2563eb; color: #fff; }
+  .cov a, .leaflet-touch .cov a { width: auto; height: auto; line-height: 1; padding: 8px 10px; font: 600 14px system-ui, sans-serif; color: #222; background: #fff; }
+  .cov svg { vertical-align: -3px; }
+  .cov a { border-bottom: 1px solid #ccc; }
+  .cov a:last-child { border-bottom: 0; }
+  .cov a.on { background: #9333ea; color: #fff; }
+  .cov a.on[data-c=phone] { background: #2563eb; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="info">…</div>
+<script>
+// interface language: ?lang=en|it in the URL, else Italian if the browser prefers it, else English
+const LANG = new URLSearchParams(location.search).get('lang') ||
+  (/^it\b/i.test(navigator.language || '') ? 'it' : 'en');
+const T = {
+  en: { loc: 'en-GB', map: 'Map', topo: 'Topographic', road: 'Road', today: ['Today', 'today'], yesterday: ['Yesterday', 'yesterday'],
+        d3: ['3 days', 'in 3 days'], now: 'just now', min: n => n + ' min ago', hm: (h, m) => h + ' h ' + m + ' min ago',
+        days: n => n + ' days ago', radio: 'radio', viaRadio: 'last point via radio · ', cov: 'Radio coverage', covTel: 'Phone coverage', none: l => 'no points ' + l + ': last known position',
+        nothing: 'No position received yet.', offline: 'Server unreachable, retrying…', dec: '.' },
+  it: { loc: 'it-IT', map: 'Mappa', topo: 'Topografica', road: 'Stradale', today: ['Oggi', 'oggi'], yesterday: ['Ieri', 'ieri'],
+        d3: ['3 giorni', 'in 3 giorni'], now: 'adesso', min: n => n + ' min fa', hm: (h, m) => h + ' h ' + m + ' min fa',
+        days: n => n + ' giorni fa', radio: 'radio', viaRadio: 'ultimo punto via radio · ', cov: 'Copertura radio', covTel: 'Copertura telefono', none: l => 'nessun punto ' + l + ': ultima posizione nota',
+        nothing: 'Nessuna posizione ricevuta.', offline: 'Server non raggiungibile, riprovo…', dec: ',' },
+}[LANG === 'it' ? 'it' : 'en'];
+document.documentElement.lang = LANG === 'it' ? 'it' : 'en';
+const COLORS = ['#2563eb', '#ea580c', '#16a34a', '#db2777', '#0891b2', '#7c3aed'];
+const map = L.map('map', { zoomControl: true }).setView([46, 10], 5);
+const topo = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
+  maxZoom: 17, attribution: '&copy; OpenStreetMap, SRTM | &copy; OpenTopoMap (CC-BY-SA)'
+}).addTo(map);
+const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19, attribution: '&copy; OpenStreetMap'
+});
+L.control.layers({ [T.topo]: topo, [T.road]: osm }, null, { position: 'topright' }).addTo(map);
+document.querySelector('.leaflet-control-layers-toggle').dataset.label = T.map;
+const aprsDots = L.layerGroup().addTo(map);
+// point received by radio: antenna with waves
+const ANT = s => `<svg viewBox="0 0 24 24" width="${s}" height="${s}">` +
+  '<circle cx="12" cy="12" r="11" fill="#fff" stroke="#9333ea" stroke-width="1.5"/>' +
+  '<path d="M12 10.5V18.5M9 18.5h6" stroke="#9333ea" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="8.5" r="1.7" fill="#9333ea"/>' +
+  '<path d="M8.6 5.2A4.8 4.8 0 0 0 8.6 11.8M15.4 5.2A4.8 4.8 0 0 1 15.4 11.8" stroke="#9333ea" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>';
+const aprsIcon = L.divIcon({ className: 'aprs-ico', iconSize: [20, 20], iconAnchor: [10, 10], html: ANT(20) });
+const layers = {};   // id -> {line, radio, marker}
+const TEL = s => `<svg viewBox="0 0 24 24" width="${s}" height="${s}"><circle cx="12" cy="12" r="11" fill="#fff" stroke="#2563eb" stroke-width="1.5"/>` +
+  '<rect x="8" y="4.5" width="8" height="15" rx="1.8" fill="none" stroke="#2563eb" stroke-width="1.8"/><circle cx="12" cy="17" r="1" fill="#2563eb"/></svg>';
+// coverage views (off at every page load, one at a time): 'radio' = radio-only track in evidence, 'phone' = phone track
+// where it was sending; underneath, the complete phone track faded and dashed (grey looked like contour lines)
+let cov = '';
+const CovCtl = L.Control.extend({ options: { position: 'topright' }, onAdd() {
+  const div = L.DomUtil.create('div', 'leaflet-bar cov');
+  div.innerHTML = `<a href="#" data-c="phone">${TEL(16)} ${T.covTel}</a><a href="#" data-c="radio">${ANT(16)} ${T.cov}</a>`;
+  L.DomEvent.disableClickPropagation(div);
+  div.addEventListener('click', e => {
+    const a = e.target.closest('a'); if (!a) return;
+    e.preventDefault(); cov = cov === a.dataset.c ? '' : a.dataset.c;
+    div.querySelectorAll('a').forEach(x => x.classList.toggle('on', x.dataset.c === cov));
+    refresh();
+  });
+  return div;
+} });
+// radio track: broken only if more than 30 min AND more than 2 km passed between two points
+// (a lunch stop or a puncture stays joined; a real coverage hole is not bridged by a straight line)
+function segments(pts) {
+  const out = [];
+  let cur = null, prev = null;
+  for (const q of pts) {
+    const ll = L.latLng(q.lat, q.lon);
+    if (!cur || (q.t - prev.t > 1800 && ll.distanceTo(prev.ll) > 2000)) out.push(cur = []);
+    cur.push(ll); prev = { t: q.t, ll };
+  }
+  return out;
+}
+// phone line; all=false (phone coverage view): only where the phone was sending, broken at buffered points (q.late: recorded
+// without a connection and uploaded later) and at holes with no points at all (tunnel, phone off): longer
+// than 60 s and 4 times the usual interval, and either > 500 m travelled or radio points in between.
+// Radio points inside a hole are joined separately (purple). Returns { phone: [[latlng]], radio: [[latlng]] }.
+function phoneTrack(pts, all) {
+  const app = pts.filter(q => q.src !== 'aprs' && (all || !q.late));
+  const dt = app.slice(1).map((q, i) => q.t - app[i].t).sort((a, b) => a - b);
+  const maxGap = Math.max(60, 4 * (dt[dt.length >> 1] || 0));
+  const phone = [], holes = [];
+  let cur = null, prev = null, late = false, aprs = [];
+  for (const q of pts) {
+    if (q.src === 'aprs') { aprs.push(q); continue; }
+    if (q.late && !all) { late = true; continue; }
+    const ll = L.latLng(q.lat, q.lon);
+    if (!cur || late || (q.t - prev.t > maxGap && (aprs.length || ll.distanceTo(prev.ll) > 500))) {
+      phone.push(cur = [ll]); holes.push(aprs); // repeated first point: a lone point still shows as a dot
+    }
+    cur.push(ll); prev = { t: q.t, ll }; late = false; aprs = [];
+  }
+  holes.push(aprs);
+  return { phone, radio: holes.flatMap(segments) };
+}
+// stretches recorded by the phone without a connection (uploaded later)
+function lateRuns(pts) {
+  const out = [];
+  let on = false;
+  for (const q of pts) {
+    if (q.src === 'aprs') continue;
+    if (q.late) {
+      const ll = [q.lat, q.lon];
+      if (!on) out.push([ll]);
+      out[out.length - 1].push(ll);
+    }
+    on = !!q.late;
+  }
+  return out;
+}
+let fitted = false;
+// period shown: today / yesterday / 3 days (always starts from today)
+const RANGES = [['today', ...T.today], ['yesterday', ...T.yesterday], ['3d', ...T.d3]];
+let range = 'today';
+const RangeCtl = L.Control.extend({ options: { position: 'topright' }, onAdd() {
+  const div = L.DomUtil.create('div', 'leaflet-bar range');
+  div.innerHTML = RANGES.map(([k, t]) => `<a href="#" data-r="${k}">${t}</a>`).join('');
+  L.DomEvent.disableClickPropagation(div);
+  div.addEventListener('click', e => {
+    const a = e.target.closest('a'); if (!a) return;
+    e.preventDefault(); range = a.dataset.r; fitted = false; refresh();
+  });
+  return div;
+} });
+new RangeCtl().addTo(map);
+new CovCtl().addTo(map);
+function markRange() {
+  document.querySelectorAll('.range a').forEach(a => a.classList.toggle('on', a.dataset.r === range));
+}
+
+function ago(sec) {
+  if (sec < 90) return T.now;
+  if (sec < 3600) return T.min(Math.round(sec / 60));
+  if (sec < 86400) return T.hm(Math.floor(sec / 3600), Math.round(sec % 3600 / 60));
+  return T.days(Math.round(sec / 86400));
+}
+const hhmm = t => new Date(t * 1000).toLocaleTimeString(T.loc, { hour: '2-digit', minute: '2-digit' });
+// time, with the weekday in front if not today
+const when = t => new Date(t * 1000).toDateString() === new Date().toDateString() ? hhmm(t)
+  : new Date(t * 1000).toLocaleString(T.loc, { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+async function refresh() {
+  let d;
+  try { d = await (await fetch('api/today?range=' + range, { cache: 'no-store' })).json(); }
+  catch (e) { document.getElementById('info').innerHTML = T.offline; return; }
+  markRange();
+  const label = (RANGES.find(r => r[0] === range) || RANGES[0])[2];
+  const people = (d.people || []).map((p, i) => ({ ...p, color: COLORS[i % COLORS.length] }));
+  const shown = people.filter(p => p.last);
+  const many = shown.length > 1;
+  aprsDots.clearLayers();
+  const rows = [], bounds = [];
+  for (const p of people) {
+    const pts = p.points || [];
+    let ly = layers[p.id];
+    if (!ly) ly = layers[p.id] = { line: L.polyline([], { color: p.color, weight: 4, opacity: .8 }).addTo(map),
+      radio: L.polyline([], { color: p.color, weight: 4, opacity: .9 }).addTo(map),
+      hole: L.polyline([], { color: '#dc2626', weight: 4, opacity: 1, dashArray: '2 8' }).addTo(map), marker: null };
+    // on top, so that on an out-and-back route the way back does not hide a hole of the way out
+    ly.hole.setLatLngs(cov === 'phone' ? lateRuns(pts) : []);
+    if (cov) {
+      ly.line.setStyle({ color: p.color, weight: 3, opacity: .5, dashArray: '5 7' }).setLatLngs(pts.filter(q => q.src !== 'aprs').map(q => [q.lat, q.lon]));
+      const top = cov === 'phone' ? phoneTrack(pts).phone : segments(pts.filter(q => q.src === 'aprs'));
+      ly.radio.setStyle({ color: p.color }).setLatLngs(top).bringToFront();
+      ly.hole.bringToFront();
+    } else {
+      const tr = phoneTrack(pts, true); // normal view: whole track, late points included
+      ly.line.setStyle({ color: p.color, weight: 4, opacity: .8, dashArray: null }).setLatLngs(tr.phone);
+      ly.radio.setStyle({ color: '#9333ea' }).setLatLngs(tr.radio);
+    }
+    pts.forEach(q => bounds.push([q.lat, q.lon]));
+    if (cov !== 'phone') pts.filter(q => q.src === 'aprs').forEach(q =>
+      L.marker([q.lat, q.lon], { icon: aprsIcon, keyboard: false })
+        .bindTooltip(esc(p.name) + ' ' + T.radio + ' ' + when(q.t)).addTo(aprsDots));
+    if (!p.last) continue;
+    const l = p.last, age = d.now - l.t, ll = [l.lat, l.lon];
+    if (!ly.marker) {
+      ly.marker = L.circleMarker(ll, { radius: 9, color: '#fff', weight: 3, fillColor: p.color, fillOpacity: 1 }).addTo(map);
+    } else ly.marker.setLatLng(ll);
+    ly.marker.unbindTooltip();
+    if (many) ly.marker.bindTooltip(esc(p.name), { permanent: true, direction: 'right', offset: [10, 0], className: 'name' });
+    if (range !== 'yesterday' && (pts.length || age < 86400)) bounds.push(ll);
+    // the source is shown only when the last point came by radio (= the phone probably has no signal)
+    const via = l.src === 'aprs' ? T.viaRadio : '';
+    const spd = l.spd >= 2 ? Math.round(l.spd) + ' km/h · ' : '';
+    const st = p.stats || {};
+    const today = pts.length
+      ? `${label} ${st.km.toFixed(1).replace('.', T.dec)} km` + (st.has_alt ? ` · ↑${st.up} m ↓${st.down} m` : '')
+      : T.none(label);
+    rows.push(`<div class="row" data-id="${esc(p.id)}"><span class="dot" style="background:${p.color}"></span>` +
+      `<b>${esc(p.name)}</b> — <span class="${age > 3600 ? 'old' : ''}">${ago(age)}</span> (${when(l.t)})` +
+      `<div class="sub">${via}${spd}${today}</div></div>`);
+  }
+  const info = document.getElementById('info');
+  info.innerHTML = rows.length ? rows.join('') : T.nothing;
+  if (!fitted && shown.length) {
+    fitted = true;
+    if (!bounds.length) shown.forEach(p => bounds.push([p.last.lat, p.last.lon]));
+    if (bounds.length > 1) map.fitBounds(bounds, { padding: [30, 30], maxZoom: 16 });
+    else map.setView(bounds[0], 14);
+  }
+}
+document.getElementById('info').addEventListener('click', e => {
+  const row = e.target.closest('.row'), ly = row && layers[row.dataset.id];
+  if (ly && ly.marker) map.setView(ly.marker.getLatLng(), Math.max(map.getZoom(), 14));
+});
+refresh();
+setInterval(refresh, 30000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+</script>
+</body>
+</html>

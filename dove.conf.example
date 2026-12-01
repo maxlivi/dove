@@ -1,0 +1,80 @@
+# dove: example configuration file (copy it to /etc/dove/dove.conf)
+# Run:    dove -c /etc/dove/dove.conf
+# Test:   dove -c /etc/dove/dove.conf -test    (sends a test alert on every channel)
+# Lines starting with # are comments. Every option can also be given on the command line (-option value).
+
+# --- general ---
+# port where the phones (Traccar Client app) send their positions
+in = 0.0.0.0:5055
+# web page (put an HTTPS reverse proxy such as Caddy or nginx in front of it)
+web = 127.0.0.1:8083
+# public address of the page: the secret token is appended automatically
+link = https://dove.example.org/
+token-file = /etc/dove/token
+dir = /var/lib/dove
+# time zone that defines "today"
+tz = Europe/Rome
+# days of tracks kept on disk (Today / Yesterday / 3 days buttons)
+keep = 3
+# points with worse accuracy than this (metres) are dropped
+max-acc = 200
+
+# --- "on the move" alert (once a day per person) ---
+# fires when a point is more than move-m metres from the first point of the day, or above move-kmh
+move-m = 150
+move-kmh = 6
+# who triggers the alert (comma separated ids; empty = only the first person)
+alert-devices =
+# text: {name} {link} {lat} {lon} {time}
+message = 🚶 {name} is on the move. See where: {link}
+title = {name} is on the move
+
+# --- people: id used in the app = name shown on the map ---
+# the id goes into Traccar Client as "Device identifier"
+[people]
+mario = Mario
+anna = Anna
+
+# --- radio positions (APRS), optional: needs an amateur radio licence to transmit ---
+# dove listens to APRS-IS read-only (it never transmits) and adds these callsigns to the person's track.
+# Works with APRS radios (direct RF, digipeaters, igates), DMR via BrandMeister and D-STAR via DPRS.
+#[aprs]
+#mario = IZ0ABC-7, IZ0ABC-9
+#login = IZ0ABC-DV
+#server = rotate.aprs2.net:14580
+
+# --- alert channels: enable as many as you like, they all fire together ---
+
+# Telegram: create a bot with @BotFather (the official one, blue check mark) to get the token,
+# add the bot to your family group, send "/start@yourbot" in the group, then read the chat id from
+# https://api.telegram.org/bot<TOKEN>/getUpdates  (group ids are negative, e.g. -1001234567890)
+#[telegram]
+#token = 123456789:ABCdefGhIJKlmNoPQRstuVWXyz
+#chat_id = -1001234567890
+
+# Email: any SMTP server. Port 587 (STARTTLS) or 465 (TLS).
+# Gmail: server smtp.gmail.com:587, user = your address, password = an "app password" (not your normal one)
+#[email]
+#server = smtp.gmail.com:587
+#user = mario.rossi@gmail.com
+#password = abcd efgh ijkl mnop
+#from = mario.rossi@gmail.com
+#to = anna@example.org, luca@example.org
+
+# ntfy: push notification on the ntfy app (Android/iOS). Pick a topic that is hard to guess.
+#[ntfy]
+#url = https://ntfy.sh/dove-mario-x7k2q9
+#priority = high
+#token =
+
+# Webhook: POST JSON {event, id, name, lat, lon, time, link, text, title} to any URL
+#[webhook]
+#url = https://example.org/hook
+#header = Authorization: Bearer secret
+
+# Command: runs a program with the text on stdin (environment: DOVE_NAME, DOVE_LAT, DOVE_LON, DOVE_LINK ...)
+# e.g. OMEMO-encrypted XMPP with the omemo-sendxmpp script
+#[command]
+#run = /usr/local/bin/omemo-sendxmpp -f /etc/dove/xmpp.conf -c -a dove room@conference.example.org
+
+# Several channels of the same type: [email.2], [webhook.home] ...
