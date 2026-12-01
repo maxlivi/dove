@@ -14,6 +14,8 @@ The page follows the browser language (English or Italian); add `?lang=en` or `?
 
 License: **GPL-3.0-or-later** (see `LICENSE`). Leaflet, embedded in the binary, is BSD-2-Clause (see `leaflet/LICENSE`).
 
+Home page, downloads and screenshots: https://www.bollati.info/post/dove/
+
 Source code and bug reports: https://github.com/maxlivi/dove (please open an issue).
 
 ## Coverage: where the phone had no signal
