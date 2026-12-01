@@ -14,6 +14,8 @@ The page follows the browser language (English or Italian); add `?lang=en` or `?
 
 License: **GPL-3.0-or-later** (see `LICENSE`). Leaflet, embedded in the binary, is BSD-2-Clause (see `leaflet/LICENSE`).
 
+Source code and bug reports: https://github.com/maxlivi/dove (please open an issue).
+
 ## Coverage: where the phone had no signal
 
 Without mobile data, Traccar Client and OsmAnd do not lose positions: they **keep them and upload them later**, all together, when the network comes back (OsmAnd buffers up to 6 hours). A track drawn naively would then look perfect even across a valley with no signal, which is exactly the information a worried family needs.
