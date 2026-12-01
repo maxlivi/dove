@@ -127,6 +127,14 @@ class Sender(ClientXMPP):
                     rcpts.add(JID(JID(j).bare))
             rcpts.discard(JID(self.boundjid.bare))
             log.info("OMEMO recipients: %s", sorted(str(j) for j in rcpts))
+        # we don't subscribe to anyone's PEP notifications: without a refresh a
+        # new phone (new device) would never get the key
+        sm = await omemo.get_session_manager()
+        for j in rcpts:
+            try:
+                await sm.refresh_device_lists(j.bare)
+            except Exception as e:
+                log.warning("device list of %s not refreshed: %s", j, e)
         msg = self.make_message(mto=self.to, mtype=mtype, mbody=self.text)
         msg.set_from(self.boundjid)
         enc, errors = (None, None)

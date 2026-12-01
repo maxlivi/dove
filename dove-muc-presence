@@ -1,0 +1,74 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Massimo Bollati
+"""dove-muc-presence: keep the dove account always present in the group chat (no OMEMO).
+
+Why: Conversations silently drops OMEMO group messages when it cannot tell which
+account is behind the sender's nick. omemo-sendxmpp joins, sends and leaves in
+about a second; with this permanent session (same nick, same JID: Prosody treats
+it as the same occupant) the nick always resolves to the real account.
+Usage: dove-muc-presence [-f /etc/dove/xmpp.conf] [-a dove] ROOM
+"""
+import argparse
+import logging
+import sys
+from pathlib import Path
+
+from slixmpp.clientxmpp import ClientXMPP
+
+log = logging.getLogger("dove-muc-presence")
+
+
+def read_conf(path):
+    c = {}
+    for line in Path(path).read_text().splitlines():
+        if ":" in line and not line.lstrip().startswith("#"):
+            k, v = line.split(":", 1)
+            c[k.strip().lower()] = v.strip()
+    return c
+
+
+class Holder(ClientXMPP):
+    def __init__(self, jid, password, room, nick):
+        super().__init__(jid + "/presence", password)
+        self.room, self.nick = room, nick
+        self.add_event_handler("session_start", self.start)
+        self.add_event_handler("disconnected", self.lost)
+
+    async def start(self, _):
+        self.send_presence()
+        try:
+            await self.plugin["xep_0045"].join_muc_wait(self.room, self.nick, maxstanzas=0, timeout=30)
+            log.warning("present in %s as %s", self.room, self.nick)
+        except Exception as e:
+            log.error("join failed: %s: %s", type(e).__name__, e)
+            self.disconnect()
+
+    def lost(self, _):
+        log.warning("disconnected, retrying in 30 s")
+        self.loop.call_later(30, self.reconnect_now)
+
+    def reconnect_now(self):
+        self.connect(self.host, self.port) if self.host else self.connect()
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument("-f", default="/etc/dove/xmpp.conf")
+    p.add_argument("-a", default="dove")
+    p.add_argument("room")
+    a = p.parse_args()
+    logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(message)s")
+    c = read_conf(a.f)
+    x = Holder(c["username"], c["password"], a.room, a.a)
+    for plug in ("xep_0030", "xep_0045", "xep_0199"):
+        x.register_plugin(plug)
+    x.plugin["xep_0199"].enable_keepalive(interval=120, timeout=30)
+    x.host = c.get("jserver")
+    x.port = int(c.get("port", 5222))
+    x.reconnect_now()
+    x.loop.run_forever()
+
+
+if __name__ == "__main__":
+    main()
