@@ -16,6 +16,8 @@ License: **GPL-3.0-or-later** (see `LICENSE`). Leaflet, embedded in the binary, 
 
 Home page, downloads and screenshots: https://www.bollati.info/post/dove/
 
+Prebuilt binaries are also attached to each [GitHub release](https://github.com/maxlivi/dove/releases).
+
 Source code and bug reports: https://github.com/maxlivi/dove (please open an issue).
 
 ## Coverage: where the phone had no signal
@@ -43,7 +45,7 @@ Limits: data recorded by versions before 1.1 has no `rx` and is shown as sent on
 
 ## Installation
 
-You need a machine that is always on and reachable from the internet (a mini PC, a Raspberry Pi, a VPS). Static binaries for Linux x86-64, ARM64 and ARMv7 are provided; for anything else see "Building".
+You need a machine that is always on and reachable from the internet (a mini PC, a Raspberry Pi, a VPS). Static binaries for Linux x86-64, ARM64 and ARMv7 are provided ([releases](https://github.com/maxlivi/dove/releases)); for anything else see "Building".
 
 ```
 sudo install -m 755 dove-linux-amd64 /usr/local/bin/dove
