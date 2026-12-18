@@ -42,6 +42,9 @@
   .cov a:last-child { border-bottom: 0; }
   .cov a.on { background: #9333ea; color: #fff; }
   .cov a.on[data-c=phone] { background: #2563eb; }
+  .exp select { display: block; width: calc(100% - 12px); margin: 6px; font: 14px system-ui, sans-serif; }
+  .exp [hidden] { display: none; }
+  .exp div a { font-weight: 400 !important; }
 </style>
 </head>
 <body>
@@ -55,11 +58,15 @@ const T = {
   en: { loc: 'en-GB', map: 'Map', topo: 'Topographic', road: 'Road', today: ['Today', 'today'], yesterday: ['Yesterday', 'yesterday'],
         d3: ['3 days', 'in 3 days'], now: 'just now', min: n => n + ' min ago', hm: (h, m) => h + ' h ' + m + ' min ago',
         days: n => n + ' days ago', radio: 'radio', viaRadio: 'last point via radio · ', cov: 'Radio coverage', covTel: 'Phone coverage', none: l => 'no points ' + l + ': last known position',
-        nothing: 'No position received yet.', offline: 'Server unreachable, retrying…', dec: '.' },
+        nothing: 'No position received yet.', offline: 'Server unreachable, retrying…', dec: '.',
+        exp: 'Export', img: 'Image', phone: 'phone', withNet: 'phone with signal', noNet: 'phone without signal', pts: 'points', route: 'route (phone)',
+        noExp: 'Nothing to export in this period.', expErr: 'Export failed: check the connection and try again.' },
   it: { loc: 'it-IT', map: 'Mappa', topo: 'Topografica', road: 'Stradale', today: ['Oggi', 'oggi'], yesterday: ['Ieri', 'ieri'],
         d3: ['3 giorni', 'in 3 giorni'], now: 'adesso', min: n => n + ' min fa', hm: (h, m) => h + ' h ' + m + ' min fa',
         days: n => n + ' giorni fa', radio: 'radio', viaRadio: 'ultimo punto via radio · ', cov: 'Copertura radio', covTel: 'Copertura telefono', none: l => 'nessun punto ' + l + ': ultima posizione nota',
-        nothing: 'Nessuna posizione ricevuta.', offline: 'Server non raggiungibile, riprovo…', dec: ',' },
+        nothing: 'Nessuna posizione ricevuta.', offline: 'Server non raggiungibile, riprovo…', dec: ',',
+        exp: 'Esporta', img: 'Immagine', phone: 'telefono', withNet: 'telefono con rete', noNet: 'telefono senza rete', pts: 'punti', route: 'percorso (telefono)',
+        noExp: 'Niente da esportare in questo periodo.', expErr: 'Esportazione non riuscita: controlla la connessione e riprova.' },
 }[LANG === 'it' ? 'it' : 'en'];
 document.documentElement.lang = LANG === 'it' ? 'it' : 'en';
 const COLORS = ['#2563eb', '#ea580c', '#16a34a', '#db2777', '#0891b2', '#7c3aed'];
@@ -183,6 +190,7 @@ async function refresh() {
   try { d = await (await fetch('api/today?range=' + range, { cache: 'no-store' })).json(); }
   catch (e) { document.getElementById('info').innerHTML = T.offline; return; }
   markRange();
+  exportPeople = d.people || [];
   const label = (RANGES.find(r => r[0] === range) || RANGES[0])[2];
   const people = (d.people || []).map((p, i) => ({ ...p, color: COLORS[i % COLORS.length] }));
   const shown = people.filter(p => p.last);
@@ -243,6 +251,137 @@ document.getElementById('info').addEventListener('click', e => {
   const row = e.target.closest('.row'), ly = row && layers[row.dataset.id];
   if (ly && ly.marker) map.setView(ly.marker.getLatLng(), Math.max(map.getZoom(), 14));
 });
+// ---- export: high definition image (OpenTopoMap + track) or GPX of the period shown, made in the browser
+let exportPeople = [];
+const ExpCtl = L.Control.extend({ options: { position: 'topright' }, onAdd() {
+  const div = L.DomUtil.create('div', 'leaflet-bar cov exp');
+  div.innerHTML = `<a href="#" data-x="menu"><svg viewBox="0 0 24 24" width="16" height="16"><path d="M12 3v12M7 10.5l5 5 5-5M4 20h16" stroke="#222" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg> <span>${T.exp}</span></a>` +
+    `<div hidden><select></select>` + [['phone', 'png'], ['radio', 'png'], ['phone', 'gpx'], ['radio', 'gpx']].map(([k, f]) =>
+      `<a href="#" data-x="${f}" data-k="${k}">${f === 'png' ? T.img : 'GPX'} ${k === 'phone' ? T.phone : T.radio}</a>`).join('') + '</div>';
+  L.DomEvent.disableClickPropagation(div);
+  const menu = div.querySelector('div'), sel = div.querySelector('select'), label = div.querySelector('span');
+  let busy = false;
+  div.addEventListener('click', async e => {
+    const a = e.target.closest('a'); if (!a) return;
+    e.preventDefault(); if (busy) return;
+    if (a.dataset.x === 'menu') {
+      const l = exportPeople.filter(p => (p.points || []).length), old = sel.value;
+      if (menu.hidden && !l.length) return alert(T.noExp);
+      sel.innerHTML = l.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+      if (l.some(p => p.id === old)) sel.value = old;
+      sel.hidden = l.length < 2; menu.hidden = !menu.hidden;
+      return;
+    }
+    const p = exportPeople.find(p => p.id === sel.value), kind = a.dataset.k;
+    if (!p || !(p.points || []).some(q => (q.src === 'aprs') === (kind === 'radio'))) return alert(T.noExp);
+    menu.hidden = true; busy = true;
+    try {
+      const blob = a.dataset.x === 'gpx' ? exportGPX(p, kind) : await exportPNG(p, kind, n => { label.textContent = n + '%'; });
+      const days = p.points.map(q => ymd(q.t)), d0 = days[0], d1 = days[days.length - 1];
+      const l = document.createElement('a');
+      l.href = URL.createObjectURL(blob);
+      l.download = `dove-${p.id}-${d0}${d1 !== d0 ? '_' + d1 : ''}-${kind === 'phone' ? T.phone : T.radio}.${a.dataset.x}`;
+      document.body.append(l); l.click(); l.remove();
+      setTimeout(() => URL.revokeObjectURL(l.href), 60000);
+    } catch (err) { console.error(err); alert(T.expErr); }
+    busy = false; label.textContent = T.exp;
+  });
+  return div;
+} });
+new ExpCtl().addTo(map);
+const ymd = t => { const d = new Date(t * 1000), z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`; };
+
+function exportGPX(p, kind) {
+  const aprs = p.points.filter(q => q.src === 'aprs');
+  // the drawing helpers return positions only: find the point again to add time and altitude
+  const byPos = new Map(); // "lat,lon" -> points in time order
+  p.points.forEach(q => { if ((q.src === 'aprs') === (kind === 'radio')) { const k = q.lat + ',' + q.lon; byPos.has(k) ? byPos.get(k).push(q) : byPos.set(k, [q]); } });
+  const body = q => `lat="${q.lat}" lon="${q.lon}">${q.alt ? `<ele>${q.alt}</ele>` : ''}<time>${new Date(q.t * 1000).toISOString()}</time>`;
+  const trk = (name, segs) => {
+    if (!segs.length) return '';
+    const pos = new Map(); let last = null;
+    return `<trk><name>${esc(p.name + ' - ' + name)}</name>\n` + segs.map(s => '<trkseg>\n' + s.map((ll, i) => {
+      ll = L.latLng(ll);
+      if (i && s[i - 1] === s[i]) return ''; // first point of a stretch is repeated
+      const k = ll.lat + ',' + ll.lng, l = byPos.get(k), n = pos.get(k) || 0;
+      let j = n; while (j < l.length - 1 && last && l[j].t < last.t) j++;
+      pos.set(k, j + 1); last = l[Math.min(j, l.length - 1)];
+      return `<trkpt ${body(last)}</trkpt>\n`;
+    }).join('') + '</trkseg>\n').join('') + '</trk>\n';
+  };
+  const out = kind === 'radio'
+    ? aprs.map(q => `<wpt ${body(q)}<name>${when(q.t)}</name></wpt>\n`).join('') + trk(T.radio, segments(aprs))
+    : trk(T.withNet, phoneTrack(p.points).phone) + trk(T.noNet, lateRuns(p.points));
+  return new Blob(['<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="dove" xmlns="http://www.topografix.com/GPX/1/1">\n' + out + '</gpx>\n'],
+    { type: 'application/gpx+xml' });
+}
+
+async function exportPNG(p, kind, progress) {
+  const pts = p.points, M = 200;
+  let z = 17, o, e, tiles; // highest zoom that needs at most 200 tiles
+  for (; z > 5; z--) {
+    const xy = pts.map(q => map.project([q.lat, q.lon], z));
+    const b = L.bounds(xy);
+    o = b.min.subtract([M, M]).floor(); e = b.max.add([M, M]).ceil();
+    tiles = [];
+    for (let x = Math.floor(o.x / 256); x * 256 < e.x; x++) for (let y = Math.floor(o.y / 256); y * 256 < e.y; y++) tiles.push([x, y]);
+    if (tiles.length <= 200) break;
+  }
+  // twice the size of the tiles; iPhone and iPad allow canvases up to 16 Mpixel only
+  const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const K = ios ? 1 : 2, c = document.createElement('canvas'), g = c.getContext('2d');
+  c.width = (e.x - o.x) * K; c.height = (e.y - o.y) * K;
+  g.imageSmoothingQuality = 'high';
+  let done = 0, next = 0;
+  await Promise.all([0, 1, 2, 3].map(async () => {
+    while (next < tiles.length) {
+      const [x, y] = tiles[next++], im = new Image();
+      im.crossOrigin = 'anonymous';
+      im.src = `https://${'abc'[(x + y) % 3]}.tile.opentopomap.org/${z}/${x}/${y}.png`;
+      await im.decode();
+      g.drawImage(im, (x * 256 - o.x) * K, (y * 256 - o.y) * K, 256 * K, 256 * K);
+      progress(Math.round(++done * 100 / tiles.length));
+    }
+  }));
+  const px = ll => map.project(ll, z).subtract(o).multiplyBy(K);
+  const draw = (segs, color, w, dash) => {
+    g.strokeStyle = color; g.lineWidth = w * K; g.lineCap = dash ? 'butt' : 'round'; g.lineJoin = 'round'; g.setLineDash((dash || []).map(n => n * K));
+    for (const s of segs) { g.beginPath(); s.forEach((ll, i) => { const q = px(ll); i ? g.lineTo(q.x, q.y) : g.moveTo(q.x, q.y); }); if (s.length === 1) { const q = px(s[0]); g.lineTo(q.x, q.y); } g.stroke(); }
+    g.setLineDash([]);
+  };
+  const BLUE = '#2563eb', RED = '#dc2626', PURPLE = '#9333ea', FAINT = 'rgba(37,99,235,.6)';
+  const aprs = pts.filter(q => q.src === 'aprs');
+  draw([pts.filter(q => q.src !== 'aprs').map(q => [q.lat, q.lon])], FAINT, 3, [7, 7]);
+  let legend;
+  if (kind === 'phone') {
+    const late = lateRuns(pts);
+    draw(phoneTrack(pts).phone, BLUE, 5); draw(late, RED, 5);
+    legend = [[BLUE, T.withNet], ...(late.length ? [[RED, T.noNet]] : [])];
+  } else {
+    draw(segments(aprs), PURPLE, 5);
+    g.fillStyle = '#fff'; g.strokeStyle = PURPLE; g.lineWidth = 2 * K;
+    for (const q of aprs) { const a = px([q.lat, q.lon]); g.beginPath(); g.arc(a.x, a.y, 6 * K, 0, 7); g.fill(); g.stroke(); }
+    legend = [[PURPLE, `${T.radio} APRS (${aprs.length} ${T.pts})`], [FAINT, T.route]];
+  }
+  // title, legend, map credits
+  g.font = `${17 * K}px system-ui, sans-serif`; g.textBaseline = 'middle';
+  const d0 = ymd(pts[0].t), d1 = ymd(pts[pts.length - 1].t), title = `${p.name} ${d0}${d1 !== d0 ? ' / ' + d1 : ''}`;
+  const h = 28 * K, w = Math.max(g.measureText(title).width, ...legend.map(l => g.measureText(l[1]).width + 46 * K)) + 24 * K;
+  g.fillStyle = 'rgba(255,255,255,.93)'; g.fillRect(12 * K, 12 * K, w, h * (legend.length + 1) + 8 * K);
+  g.fillStyle = '#000'; g.fillText(title, 24 * K, 16 * K + h / 2);
+  legend.forEach(([col, t], i) => {
+    const y = 16 * K + h * (i + 1.5);
+    g.strokeStyle = col; g.lineWidth = 5 * K; g.beginPath(); g.moveTo(24 * K, y); g.lineTo(60 * K, y); g.stroke();
+    g.fillText(t, 70 * K, y);
+  });
+  const credits = '© OpenStreetMap, SRTM | © OpenTopoMap (CC-BY-SA)', cw = g.measureText(credits).width + 16 * K;
+  g.fillStyle = 'rgba(255,255,255,.86)'; g.fillRect(c.width - cw, c.height - 28 * K, cw, 28 * K);
+  g.fillStyle = '#000'; g.fillText(credits, c.width - cw + 8 * K, c.height - 14 * K);
+  const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+  if (!blob) throw new Error('canvas too large');
+  return blob;
+}
+
 refresh();
 setInterval(refresh, 30000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });

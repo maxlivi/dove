@@ -6,6 +6,7 @@
 - receives positions from **amateur radios** through APRS (direct RF, digipeaters and igates, DMR via BrandMeister, D-STAR via DPRS), and merges them with the phone into a single track;
 - shows a **web map** (OpenTopoMap / OpenStreetMap) with each person's position and track, distance and elevation gain, and **Today · Yesterday · 3 days** buttons;
 - shows **where the phone had no signal** (and where the radio covered for it), with two optional coverage views;
+- **exports** the phone and radio coverage as a high definition image or as GPX;
 - sends an **alert** the first time each day someone starts moving, with the link to the map: **Telegram**, **email**, **ntfy**, **webhook** or any **command** (for example OMEMO-encrypted XMPP).
 
 Made for people who hike, walk or ride alone: if something happens, whoever has the link sees at once where they were and how old the last position is.
@@ -35,6 +36,15 @@ On the map:
 The two buttons are exclusive, pressing the active one again returns to the normal view, and both are off whenever the page is opened.
 
 Limits: data recorded by versions before 1.1 has no `rx` and is shown as sent on time; a buffer uploaded after midnight loses the points of the previous day (only today's points are accepted).
+
+## Export
+
+The **Export** button saves the period shown (Today, Yesterday or 3 days) for one person:
+
+- **Image** (PNG): the topographic map at the highest zoom that fits (up to zoom 17, at most 200 tiles), drawn at twice the tile size, with the track and a legend. Phone: blue with signal, red without. Radio: purple, with a dot for every APRS point received. A short hike gives about 6000 x 5000 pixels and 16 MB; the wider the area, the less detailed the map. On iPhone and iPad the image is half that size, because of a Safari limit.
+- **GPX**: phone (two tracks, with and without signal) or radio (track plus one waypoint per APRS point), with time and altitude. Opens in OsmAnd, Google Earth, QGIS and so on.
+
+Everything is done in the browser: nothing is stored on the server, and only the map tiles are downloaded, from OpenTopoMap. Since dove deletes old data (`keep`, 3 days), export a trip before it expires. An exported file shows where the trip started, often your home: think about it before publishing it.
 
 ## Privacy
 
@@ -201,6 +211,7 @@ Use a dedicated account for the bot: once an account publishes OMEMO keys, clien
 
 ## Changes
 
+- **1.2** (Dec 2026): *Export* button (high definition image or GPX of the phone and radio coverage). `omemo-sendxmpp` refreshes the device list of every recipient before encrypting, so new phones are no longer left out; new optional `dove-muc-presence`, which keeps the bot in the XMPP room so that Conversations shows its messages to everybody.
 - **1.1** (Nov 2026): coverage views (*Phone coverage*, *Radio coverage*), receive time `rx` for every phone point and detection of late (buffered) points, the page is served with `Cache-Control: no-cache`. 28 Nov: the normal view draws the whole phone track again (late points included); the stretches without signal are shown only by *Phone coverage*.
 - **1.0** (Nov 2026): first public release.
 
