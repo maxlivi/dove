@@ -59,13 +59,13 @@ const T = {
         d3: ['3 days', 'in 3 days'], now: 'just now', min: n => n + ' min ago', hm: (h, m) => h + ' h ' + m + ' min ago',
         days: n => n + ' days ago', radio: 'radio', viaRadio: 'last point via radio · ', cov: 'Radio coverage', covTel: 'Phone coverage', none: l => 'no points ' + l + ': last known position',
         nothing: 'No position received yet.', offline: 'Server unreachable, retrying…', dec: '.',
-        exp: 'Export', img: 'Image', phone: 'phone', withNet: 'phone with signal', noNet: 'phone without signal', pts: 'points', route: 'route (phone)',
+        exp: 'Export', img: 'Image', phone: 'phone', withNet: 'phone with signal', noNet: 'phone without signal', pts: 'points', lost: 'phone without signal from here', back: 'phone has signal again', route: 'route (phone)',
         noExp: 'Nothing to export in this period.', expErr: 'Export failed: check the connection and try again.' },
   it: { loc: 'it-IT', map: 'Mappa', topo: 'Topografica', road: 'Stradale', today: ['Oggi', 'oggi'], yesterday: ['Ieri', 'ieri'],
         d3: ['3 giorni', 'in 3 giorni'], now: 'adesso', min: n => n + ' min fa', hm: (h, m) => h + ' h ' + m + ' min fa',
         days: n => n + ' giorni fa', radio: 'radio', viaRadio: 'ultimo punto via radio · ', cov: 'Copertura radio', covTel: 'Copertura telefono', none: l => 'nessun punto ' + l + ': ultima posizione nota',
         nothing: 'Nessuna posizione ricevuta.', offline: 'Server non raggiungibile, riprovo…', dec: ',',
-        exp: 'Esporta', img: 'Immagine', phone: 'telefono', withNet: 'telefono con rete', noNet: 'telefono senza rete', pts: 'punti', route: 'percorso (telefono)',
+        exp: 'Esporta', img: 'Immagine', phone: 'telefono', withNet: 'telefono con rete', noNet: 'telefono senza rete', pts: 'punti', lost: 'il telefono non prende', back: 'il telefono prende', route: 'percorso (telefono)',
         noExp: 'Niente da esportare in questo periodo.', expErr: 'Esportazione non riuscita: controlla la connessione e riprova.' },
 }[LANG === 'it' ? 'it' : 'en'];
 document.documentElement.lang = LANG === 'it' ? 'it' : 'en';
@@ -291,27 +291,23 @@ const ExpCtl = L.Control.extend({ options: { position: 'topright' }, onAdd() {
 new ExpCtl().addTo(map);
 const ymd = t => { const d = new Date(t * 1000), z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`; };
 
+// plain GPX 1.1, no extensions. Phone: the whole route as ONE segment (some apps show only the first one) plus a waypoint
+// where the signal was lost and where it came back. The mark is in the name, because apps do not agree on icon names
+// (sym), and it is one character, so that the labels do not overlap; the time is in the description.
 function exportGPX(p, kind) {
-  const aprs = p.points.filter(q => q.src === 'aprs');
-  // the drawing helpers return positions only: find the point again to add time and altitude
-  const byPos = new Map(); // "lat,lon" -> points in time order
-  p.points.forEach(q => { if ((q.src === 'aprs') === (kind === 'radio')) { const k = q.lat + ',' + q.lon; byPos.has(k) ? byPos.get(k).push(q) : byPos.set(k, [q]); } });
-  const body = q => `lat="${q.lat}" lon="${q.lon}">${q.alt ? `<ele>${q.alt}</ele>` : ''}<time>${new Date(q.t * 1000).toISOString()}</time>`;
-  const trk = (name, segs) => {
-    if (!segs.length) return '';
-    const pos = new Map(); let last = null;
-    return `<trk><name>${esc(p.name + ' - ' + name)}</name>\n` + segs.map(s => '<trkseg>\n' + s.map((ll, i) => {
-      ll = L.latLng(ll);
-      if (i && s[i - 1] === s[i]) return ''; // first point of a stretch is repeated
-      const k = ll.lat + ',' + ll.lng, l = byPos.get(k), n = pos.get(k) || 0;
-      let j = n; while (j < l.length - 1 && last && l[j].t < last.t) j++;
-      pos.set(k, j + 1); last = l[Math.min(j, l.length - 1)];
-      return `<trkpt ${body(last)}</trkpt>\n`;
-    }).join('') + '</trkseg>\n').join('') + '</trk>\n';
-  };
-  const out = kind === 'radio'
-    ? aprs.map(q => `<wpt ${body(q)}<name>${when(q.t)}</name></wpt>\n`).join('') + trk(T.radio, segments(aprs))
-    : trk(T.withNet, phoneTrack(p.points).phone) + trk(T.noNet, lateRuns(p.points));
+  const pts = p.points.filter(q => (q.src === 'aprs') === (kind === 'radio'));
+  const pt = (tag, q, more) => `<${tag} lat="${q.lat}" lon="${q.lon}">${q.alt ? `<ele>${q.alt}</ele>` : ''}<time>${new Date(q.t * 1000).toISOString()}</time>${more || ''}</${tag}>\n`;
+  const trk = (name, segs) => `<trk><name>${esc(p.name + ' - ' + name)}</name>\n` +
+    segs.map(s => '<trkseg>\n' + s.map(q => pt('trkpt', q)).join('') + '</trkseg>\n').join('') + '</trk>\n';
+  let out;
+  if (kind === 'radio') {
+    let i = 0; // segments() keeps the order and the number of the points
+    out = trk(T.radio, segments(pts).map(s => s.map(() => pts[i++])));
+  } else {
+    const marks = pts.filter((q, i) => !!q.late !== !!(i && pts[i - 1].late)).map(q => pt('wpt', q,
+      `<name>${q.late ? '❌' : '✅'}</name><desc>${when(q.t)} ${q.late ? T.lost : T.back}</desc><sym>Flag, ${q.late ? 'Red' : 'Green'}</sym>`));
+    out = (marks.length ? `<metadata><desc>❌ ${T.lost}, ✅ ${T.back}</desc></metadata>\n` : '') + marks.join('') + trk(T.phone, [pts]);
+  }
   return new Blob(['<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="dove" xmlns="http://www.topografix.com/GPX/1/1">\n' + out + '</gpx>\n'],
     { type: 'application/gpx+xml' });
 }

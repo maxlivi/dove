@@ -29,7 +29,7 @@ import (
 	"time"
 )
 
-const version = "1.2"
+const version = "1.2.1"
 
 //go:embed index.html
 var indexHTML []byte
