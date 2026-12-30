@@ -6,7 +6,7 @@
 - receives positions from **amateur radios** through APRS (direct RF, digipeaters and igates, DMR via BrandMeister, D-STAR via DPRS), and merges them with the phone into a single track;
 - shows a **web map** (OpenTopoMap / OpenStreetMap) with each person's position and track, distance and elevation gain, and **Today · Yesterday · 3 days** buttons;
 - shows **where the phone had no signal** (and where the radio covered for it), with two optional coverage views;
-- **exports** the phone and radio coverage as a high definition image or as GPX;
+- **exports** the map as an image, or the phone and radio tracks as GPX;
 - sends an **alert** the first time each day someone starts moving, with the link to the map: **Telegram**, **email**, **ntfy**, **webhook** or any **command** (for example OMEMO-encrypted XMPP).
 
 Made for people who hike, walk or ride alone: if something happens, whoever has the link sees at once where they were and how old the last position is.
@@ -39,12 +39,12 @@ Limits: data recorded by versions before 1.1 has no `rx` and is shown as sent on
 
 ## Export
 
-The **Export** button saves the period shown (Today, Yesterday or 3 days) for one person:
+The **Export** button saves the period shown (Today, Yesterday or 3 days):
 
-- **Image** (PNG): the topographic map at the highest zoom that fits (up to zoom 17, at most 200 tiles), drawn at twice the tile size, with the track and a legend. Phone: blue with signal, red without. Radio: purple, with a dot for every APRS point received. A short hike gives about 6000 x 5000 pixels and 16 MB; the wider the area, the less detailed the map. On iPhone and iPad the image is half that size, because of a Safari limit.
-- **GPX**: plain GPX 1.1 without extensions, with time and altitude, for OsmAnd, Google Earth, QGIS and so on. Phone: the whole route as one line, with a ❌ where the phone lost the signal and a ✅ where it came back (the time is in the description of the mark). Radio: the track of the APRS points.
+- **Image** (PNG): the map exactly as it is on the screen, like a screenshot without the buttons: same area, zoom, background map and coverage view, everybody's track, and the box with name, distance, climb and times. What is outside the screen is not in the image, so frame the trip first. To export the coverage, switch on *Phone coverage* or *Radio coverage* before.
+- **GPX**: plain GPX 1.1 without extensions, with time and altitude, for OsmAnd, Google Earth, QGIS and so on. Phone: the whole route as one line, with a ❌ where the phone lost the signal and a ✅ where it came back (the time is in the description of the mark). Radio: the track of the APRS points. For one person, or for everyone in one file with a track each (some apps show only the first track: in that case export one person at a time).
 
-Everything is done in the browser: nothing is stored on the server, and only the map tiles are downloaded, from OpenTopoMap. Since dove deletes old data (`keep`, 3 days), export a trip before it expires. An exported file shows where the trip started, often your home: think about it before publishing it.
+Everything is done in the browser: nothing is stored on the server. Since dove deletes old data (`keep`, 3 days), export a trip before it expires. An exported file shows where the trip started, often your home: think about it before publishing it.
 
 ## Privacy
 
@@ -211,6 +211,7 @@ Use a dedicated account for the bot: once an account publishes OMEMO keys, clien
 
 ## Changes
 
+- **1.2.2** (Dec 2026): the exported image is now the map as it is on the screen, with everybody's track and the box at the bottom; it replaces the two high definition images, which showed one person only and whose text was hard to read when the whole image was on a screen. The box also shows the time of the first and last point and the duration. The GPX can contain everyone, one track per person.
 - **1.2.1** (Dec 2026): the phone GPX is one continuous line with ❌ / ✅ marks where the signal was lost and came back. In 1.2 the line was split at every loss of signal, and some apps showed only the first part. No more waypoints in the radio GPX (their labels overlapped).
 - **1.2** (Dec 2026): *Export* button (high definition image or GPX of the phone and radio coverage). `omemo-sendxmpp` refreshes the device list of every recipient before encrypting, so new phones are no longer left out; new optional `dove-muc-presence`, which keeps the bot in the XMPP room so that Conversations shows its messages to everybody.
 - **1.1** (Nov 2026): coverage views (*Phone coverage*, *Radio coverage*), receive time `rx` for every phone point and detection of late (buffered) points, the page is served with `Cache-Control: no-cache`. 28 Nov: the normal view draws the whole phone track again (late points included); the stretches without signal are shown only by *Phone coverage*.
